@@ -11,6 +11,7 @@
  */
 
 import fs from 'node:fs'
+import chalk from 'chalk'
 
 interface TypeViolation {
   file: string
@@ -25,6 +26,20 @@ interface TypeViolation {
  */
 class TypeValidator {
   private violations: TypeViolation[] = []
+  private processingErrors: { file: string; message: string }[] = []
+
+  /**
+   * Records a file that could not be processed so the failure is surfaced
+   * instead of being silently ignored.
+   * @param file - Path of the file that failed to process.
+   * @param error - The error thrown while processing the file.
+   */
+  recordProcessingError(file: string, error: unknown): void {
+    this.processingErrors.push({
+      file,
+      message: error instanceof Error ? error.message : String(error)
+    })
+  }
 
   validateFile(filePath: string): void {
     const content = fs.readFileSync(filePath, 'utf-8')
@@ -125,29 +140,33 @@ class TypeValidator {
   }
 
   report(): boolean {
-    if (this.violations.length === 0) {
+    const errors = this.violations.filter(v => v.severity === 'error')
+    const warnings = this.violations.filter(v => v.severity === 'warning')
+
+    for (const v of errors) {
+      process.stderr.write(
+        `${chalk.red('  error')}  ${v.file}:${v.line}  ${v.message}\n${chalk.gray(`         ${v.code}`)}\n`
+      )
+    }
+
+    for (const v of warnings) {
+      process.stderr.write(
+        `${chalk.yellow('  warning')}  ${v.file}:${v.line}  ${v.message}\n${chalk.gray(`           ${v.code}`)}\n`
+      )
+    }
+
+    for (const failure of this.processingErrors) {
+      process.stderr.write(
+        `${chalk.red('  error')}  ${failure.file}  could not be processed: ${failure.message}\n`
+      )
+    }
+
+    if (this.violations.length === 0 && this.processingErrors.length === 0) {
       // All type checks passed
       return true
     }
 
-    const errors = this.violations.filter(v => v.severity === 'error')
-    const warnings = this.violations.filter(v => v.severity === 'warning')
-
-    if (errors.length > 0) {
-      // Found type errors
-      errors.forEach(_v => {
-        // Error details logged internally
-      })
-    }
-
-    if (warnings.length > 0) {
-      // Found type warnings
-      warnings.forEach(_v => {
-        // Warning details logged internally
-      })
-    }
-
-    return errors.length === 0
+    return errors.length === 0 && this.processingErrors.length === 0
   }
 }
 
@@ -166,8 +185,8 @@ export function validateTypes(files: string[]): boolean {
 
     try {
       validator.validateFile(file)
-    } catch (_error) {
-      // Error processing file
+    } catch (error) {
+      validator.recordProcessingError(file, error)
     }
   }
 

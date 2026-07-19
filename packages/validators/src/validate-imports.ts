@@ -12,6 +12,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import chalk from 'chalk'
 
 interface ImportViolation {
   file: string
@@ -48,8 +49,22 @@ const IMPORT_ORDER = [
  */
 class ImportValidator {
   private violations: ImportViolation[] = []
+  private processingErrors: { file: string; message: string }[] = []
   private checkedFiles = new Set<string>()
   private importGraph = new Map<string, Set<string>>()
+
+  /**
+   * Records a file that could not be processed so the failure is surfaced
+   * instead of being silently ignored.
+   * @param file - Path of the file that failed to process.
+   * @param error - The error thrown while processing the file.
+   */
+  recordProcessingError(file: string, error: unknown): void {
+    this.processingErrors.push({
+      file,
+      message: error instanceof Error ? error.message : String(error)
+    })
+  }
 
   validateFile(filePath: string): void {
     if (this.checkedFiles.has(filePath)) return
@@ -174,29 +189,35 @@ class ImportValidator {
   }
 
   report(): boolean {
-    if (this.violations.length === 0) {
+    const errors = this.violations.filter(v => v.severity === 'error')
+    const warnings = this.violations.filter(v => v.severity === 'warning')
+
+    for (const v of errors) {
+      process.stderr.write(`${chalk.red('  error')}  ${v.file}:${v.line}  ${v.message}\n`)
+      if (v.suggestion) {
+        process.stderr.write(chalk.gray(`         ${v.suggestion}\n`))
+      }
+    }
+
+    for (const v of warnings) {
+      process.stderr.write(`${chalk.yellow('  warning')}  ${v.file}:${v.line}  ${v.message}\n`)
+      if (v.suggestion) {
+        process.stderr.write(chalk.gray(`           ${v.suggestion}\n`))
+      }
+    }
+
+    for (const failure of this.processingErrors) {
+      process.stderr.write(
+        `${chalk.red('  error')}  ${failure.file}  could not be processed: ${failure.message}\n`
+      )
+    }
+
+    if (this.violations.length === 0 && this.processingErrors.length === 0) {
       // All imports are valid
       return true
     }
 
-    const errors = this.violations.filter(v => v.severity === 'error')
-    const warnings = this.violations.filter(v => v.severity === 'warning')
-
-    if (errors.length > 0) {
-      // Found import errors
-      errors.forEach(_v => {
-        // Error details logged internally
-      })
-    }
-
-    if (warnings.length > 0) {
-      // Found import warnings
-      warnings.forEach(_v => {
-        // Warning details logged internally
-      })
-    }
-
-    return errors.length === 0
+    return errors.length === 0 && this.processingErrors.length === 0
   }
 }
 
@@ -214,8 +235,8 @@ export function validateImports(files: string[]): boolean {
 
     try {
       validator.validateFile(file)
-    } catch (_error) {
-      // Error processing file
+    } catch (error) {
+      validator.recordProcessingError(file, error)
     }
   }
 

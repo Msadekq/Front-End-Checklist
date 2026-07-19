@@ -12,6 +12,7 @@
  */
 
 import fs from 'node:fs'
+import chalk from 'chalk'
 
 interface SecurityViolation {
   file: string
@@ -68,6 +69,20 @@ const SQL_INJECTION_PATTERNS = [
  */
 class SecurityValidator {
   private violations: SecurityViolation[] = []
+  private processingErrors: { file: string; message: string }[] = []
+
+  /**
+   * Records a file that could not be processed so the failure is surfaced
+   * instead of being silently ignored.
+   * @param file - Path of the file that failed to process.
+   * @param error - The error thrown while processing the file.
+   */
+  recordProcessingError(file: string, error: unknown): void {
+    this.processingErrors.push({
+      file,
+      message: error instanceof Error ? error.message : String(error)
+    })
+  }
 
   validateFile(filePath: string): void {
     const content = fs.readFileSync(filePath, 'utf-8')
@@ -178,37 +193,34 @@ class SecurityValidator {
   }
 
   report(): boolean {
-    if (this.violations.length === 0) {
-      // No security issues found
-      return true
-    }
-
     const critical = this.violations.filter(v => v.severity === 'critical')
     const errors = this.violations.filter(v => v.severity === 'error')
     const warnings = this.violations.filter(v => v.severity === 'warning')
 
-    if (critical.length > 0) {
-      // Found CRITICAL security issues
-      critical.forEach(_v => {
-        // Critical issue details logged internally
-      })
+    for (const v of critical) {
+      process.stderr.write(`${chalk.red.bold('  critical')}  ${v.file}:${v.line}  ${v.message}\n`)
     }
 
-    if (errors.length > 0) {
-      // Found security errors
-      errors.forEach(_v => {
-        // Error details logged internally
-      })
+    for (const v of errors) {
+      process.stderr.write(`${chalk.red('  error')}  ${v.file}:${v.line}  ${v.message}\n`)
     }
 
-    if (warnings.length > 0) {
-      // Found security warnings
-      warnings.forEach(_v => {
-        // Warning details logged internally
-      })
+    for (const v of warnings) {
+      process.stderr.write(`${chalk.yellow('  warning')}  ${v.file}:${v.line}  ${v.message}\n`)
     }
 
-    return critical.length === 0 && errors.length === 0
+    for (const failure of this.processingErrors) {
+      process.stderr.write(
+        `${chalk.red('  error')}  ${failure.file}  could not be processed: ${failure.message}\n`
+      )
+    }
+
+    if (this.violations.length === 0 && this.processingErrors.length === 0) {
+      // No security issues found
+      return true
+    }
+
+    return critical.length === 0 && errors.length === 0 && this.processingErrors.length === 0
   }
 }
 
@@ -226,8 +238,8 @@ export function validateSecurity(files: string[]): boolean {
 
     try {
       validator.validateFile(file)
-    } catch (_error) {
-      // Error processing file
+    } catch (error) {
+      validator.recordProcessingError(file, error)
     }
   }
 

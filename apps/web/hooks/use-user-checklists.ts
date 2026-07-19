@@ -5,7 +5,7 @@ import { isChecklistFramework } from '@repo/config'
 import type { ChecklistFramework, UserChecklist } from '@repo/types'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAction } from 'next-safe-action/hooks'
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import {
   createChecklistAction,
   deleteChecklistAction,
@@ -101,9 +101,18 @@ export function useUserChecklists() {
     staleTime: 1000 * 60 * 2
   })
 
+  const [saveError, setSaveError] = useState<Error | null>(null)
+
   const invalidate = useCallback(() => {
     return queryClient.invalidateQueries({ queryKey })
   }, [queryClient, queryKey])
+
+  const runMutation = useCallback((operation: Promise<unknown>) => {
+    setSaveError(null)
+    void operation.catch((error: unknown) => {
+      setSaveError(error instanceof Error ? error : new Error(String(error)))
+    })
+  }, [])
 
   const { executeAsync: executeCreateChecklist, isPending: isCreatingChecklist } =
     useAction(createChecklistAction)
@@ -170,23 +179,25 @@ export function useUserChecklists() {
       id: string,
       updates: Partial<Pick<UserChecklist, 'name' | 'description' | 'framework' | 'color'>>
     ) => {
-      void runUpdateChecklist(id, updates).catch(() => {})
+      runMutation(runUpdateChecklist(id, updates))
     },
-    [runUpdateChecklist]
+    [runMutation, runUpdateChecklist]
   )
 
   const deleteChecklist = useCallback(
     (id: string) => {
-      void (async () => {
-        const result = await executeDeleteChecklist({ id })
-        if (!result.data) {
-          throw new Error(getSafeActionErrorMessage(result, 'Failed to delete checklist'))
-        }
+      runMutation(
+        (async () => {
+          const result = await executeDeleteChecklist({ id })
+          if (!result.data) {
+            throw new Error(getSafeActionErrorMessage(result, 'Failed to delete checklist'))
+          }
 
-        await invalidate()
-      })().catch(() => {})
+          await invalidate()
+        })()
+      )
     },
-    [executeDeleteChecklist, invalidate]
+    [executeDeleteChecklist, invalidate, runMutation]
   )
 
   const addRule = useCallback(
@@ -195,9 +206,9 @@ export function useUserChecklists() {
       if (!checklist || checklist.ruleIds.includes(ruleId)) return
       const ruleIds = [...checklist.ruleIds, ruleId]
       if (!isSignedIn) return
-      void runUpdateChecklist(checklistId, { ruleIds }).catch(() => {})
+      runMutation(runUpdateChecklist(checklistId, { ruleIds }))
     },
-    [checklists, isSignedIn, runUpdateChecklist]
+    [checklists, isSignedIn, runMutation, runUpdateChecklist]
   )
 
   const removeRule = useCallback(
@@ -206,9 +217,9 @@ export function useUserChecklists() {
       if (!checklist) return
       const ruleIds = checklist.ruleIds.filter(id => id !== ruleId)
       if (!isSignedIn) return
-      void runUpdateChecklist(checklistId, { ruleIds }).catch(() => {})
+      runMutation(runUpdateChecklist(checklistId, { ruleIds }))
     },
-    [checklists, isSignedIn, runUpdateChecklist]
+    [checklists, isSignedIn, runMutation, runUpdateChecklist]
   )
 
   const isRuleInChecklist = useCallback(
@@ -240,15 +251,17 @@ export function useUserChecklists() {
     (id: string) => {
       const original = checklists.find(c => c.id === id)
       if (!original || !isSignedIn) return null
-      void createChecklist(
-        `${original.name} (copy)`,
-        original.description,
-        [...original.ruleIds],
-        original.framework
-      ).catch(() => {})
+      runMutation(
+        createChecklist(
+          `${original.name} (copy)`,
+          original.description,
+          [...original.ruleIds],
+          original.framework
+        )
+      )
       return null
     },
-    [checklists, createChecklist, isSignedIn]
+    [checklists, createChecklist, isSignedIn, runMutation]
   )
 
   const exportChecklist = useCallback(
@@ -270,25 +283,33 @@ export function useUserChecklists() {
 
   const importChecklist = useCallback(
     (jsonData: string) => {
+      let imported: unknown
       try {
-        const imported = JSON.parse(jsonData)
-        if (!isRecord(imported)) throw new Error('Invalid format')
-        if (typeof imported.name !== 'string' || !isStringArray(imported.ruleIds)) {
-          throw new Error('Invalid format')
-        }
-        if (!isSignedIn) return null
-        void createChecklist(
+        imported = JSON.parse(jsonData)
+      } catch {
+        setSaveError(new Error('Invalid checklist file: not valid JSON'))
+        return null
+      }
+      if (
+        !isRecord(imported) ||
+        typeof imported.name !== 'string' ||
+        !isStringArray(imported.ruleIds)
+      ) {
+        setSaveError(new Error('Invalid checklist format'))
+        return null
+      }
+      if (!isSignedIn) return null
+      runMutation(
+        createChecklist(
           imported.name,
           typeof imported.description === 'string' ? imported.description : undefined,
           imported.ruleIds,
           isChecklistFramework(imported.framework) ? imported.framework : undefined
-        ).catch(() => {})
-        return null
-      } catch {
-        return null
-      }
+        )
+      )
+      return null
     },
-    [createChecklist, isSignedIn]
+    [createChecklist, isSignedIn, runMutation]
   )
 
   const clearAllChecklists = useCallback(() => {
@@ -301,31 +322,35 @@ export function useUserChecklists() {
   const enableShare = useCallback(
     (id: string) => {
       if (!isSignedIn) return
-      void (async () => {
-        const result = await executeShareChecklist({ id })
-        if (!result.data) {
-          throw new Error(getSafeActionErrorMessage(result, 'Failed to share checklist'))
-        }
+      runMutation(
+        (async () => {
+          const result = await executeShareChecklist({ id })
+          if (!result.data) {
+            throw new Error(getSafeActionErrorMessage(result, 'Failed to share checklist'))
+          }
 
-        await invalidate()
-      })().catch(() => {})
+          await invalidate()
+        })()
+      )
     },
-    [executeShareChecklist, invalidate, isSignedIn]
+    [executeShareChecklist, invalidate, isSignedIn, runMutation]
   )
 
   const disableShare = useCallback(
     (id: string) => {
       if (!isSignedIn) return
-      void (async () => {
-        const result = await executeUnshareChecklist({ id })
-        if (!result.data) {
-          throw new Error(getSafeActionErrorMessage(result, 'Failed to unshare checklist'))
-        }
+      runMutation(
+        (async () => {
+          const result = await executeUnshareChecklist({ id })
+          if (!result.data) {
+            throw new Error(getSafeActionErrorMessage(result, 'Failed to unshare checklist'))
+          }
 
-        await invalidate()
-      })().catch(() => {})
+          await invalidate()
+        })()
+      )
     },
-    [executeUnshareChecklist, invalidate, isSignedIn]
+    [executeUnshareChecklist, invalidate, isSignedIn, runMutation]
   )
 
   return {
@@ -347,7 +372,7 @@ export function useUserChecklists() {
     enableShare,
     disableShare,
     isSaving: isCreatingChecklist || isUpdatingChecklist || isDeletingChecklist,
-    saveError: null,
+    saveError,
     isShareLoading: isSharingChecklist || isUnsharingChecklist
   }
 }

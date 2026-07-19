@@ -1,8 +1,25 @@
+import { timingSafeEqual } from 'node:crypto'
 import { addSubscriberContact } from '@repo/emails/server'
 import { NextResponse } from 'next/server'
 import { captureServerException } from '@/lib/telemetry-server'
 
 const SUBSCRIBE_SECRET = process.env.SUBSCRIBE_SECRET
+
+/**
+ * Compare two strings in constant time to avoid leaking secrets via timing.
+ *
+ * @param a - First value to compare.
+ * @param b - Second value to compare.
+ * @returns True when both values are byte-for-byte equal.
+ */
+function safeEqual(a: string, b: string): boolean {
+  const bufferA = Buffer.from(a)
+  const bufferB = Buffer.from(b)
+  if (bufferA.length !== bufferB.length) {
+    return false
+  }
+  return timingSafeEqual(bufferA, bufferB)
+}
 
 /**
  * Internal API: add an email to the mailing list audience.
@@ -16,7 +33,7 @@ export async function POST(request: Request) {
     }
 
     const secret = request.headers.get('x-subscribe-secret')
-    if (secret !== SUBSCRIBE_SECRET) {
+    if (!secret || !safeEqual(secret, SUBSCRIBE_SECRET)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 

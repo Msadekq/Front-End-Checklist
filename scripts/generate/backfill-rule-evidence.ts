@@ -6,10 +6,10 @@
  *   pnpm backfill:evidence path/to/rule.mdx
  */
 
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import path from 'node:path'
+import { writeFileSync } from 'node:fs'
 import matter from 'gray-matter'
-import { RULES_DIR } from '../lib/rule-structure'
+import { isRuleFrontmatter, parseRuleFile } from '../lib/rule-frontmatter'
+import { collectRuleFiles } from '../lib/rule-structure'
 
 interface RuleSourceFrontmatter {
   id?: string
@@ -24,28 +24,6 @@ interface RuleFrontmatter {
   title?: string
   sources?: RuleSourceFrontmatter[]
   [key: string]: unknown
-}
-
-function collectRuleFiles(explicitFiles: string[]): string[] {
-  if (explicitFiles.length > 0) {
-    return explicitFiles.map(file => path.resolve(file))
-  }
-
-  const files: string[] = []
-  const categories = readdirSync(RULES_DIR, { withFileTypes: true })
-    .filter(entry => entry.isDirectory())
-    .map(entry => entry.name)
-
-  for (const category of categories) {
-    const categoryDir = path.join(RULES_DIR, category)
-    for (const file of readdirSync(categoryDir)) {
-      if (file.endsWith('.mdx')) {
-        files.push(path.join(categoryDir, file))
-      }
-    }
-  }
-
-  return files
 }
 
 function slugify(value: string, fallback: string): string {
@@ -132,9 +110,10 @@ async function main() {
   const files = collectRuleFiles(process.argv.slice(2).filter(arg => arg.endsWith('.mdx')))
 
   for (const filePath of files) {
-    const raw = readFileSync(filePath, 'utf-8').replace(/\0/g, '')
-    const parsed = matter(raw)
-    const frontmatter = parsed.data as RuleFrontmatter
+    const parsed = parseRuleFile(filePath)
+    const frontmatter: RuleFrontmatter = isRuleFrontmatter<RuleFrontmatter>(parsed.data)
+      ? parsed.data
+      : {}
     const existingSources = frontmatter.sources ?? []
     const normalizedSources = ensureDistinctRoles(
       existingSources.map((source, index) => ({

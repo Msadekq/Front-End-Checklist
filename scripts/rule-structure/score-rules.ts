@@ -12,18 +12,18 @@
  *   pnpm score:rules path/to/rule.mdx  # score specific files
  */
 
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import matter from 'gray-matter'
 import {
   analyzeRuleContract,
+  collectRuleFiles,
   expectsThresholds,
   hasVerificationLikeSection,
   hasVisibleThresholds
 } from '../lib/rule-structure'
 
-const RULES_DIR = path.join(process.cwd(), 'packages/content/rules/en')
 const DEFAULT_MIN_SCORE = 50
 
 // Patterns that indicate a stub/generated prompt rather than a real one
@@ -395,24 +395,9 @@ async function main() {
 
   const files = args.filter(a => a.endsWith('.mdx'))
 
-  const toScore: Array<{ path: string }> = []
-
-  if (files.length > 0) {
-    for (const f of files) toScore.push({ path: path.resolve(f) })
-  } else {
-    const categories = readdirSync(RULES_DIR, { withFileTypes: true })
-      .filter(d => d.isDirectory())
-      .map(d => d.name)
-
-    for (const cat of categories) {
-      const catDir = path.join(RULES_DIR, cat)
-      for (const file of readdirSync(catDir).filter(f => f.endsWith('.mdx'))) {
-        toScore.push({ path: path.join(catDir, file) })
-      }
-    }
-  }
-
-  const scores = toScore.map(f => scoreRule(f.path)).filter((s): s is RuleScore => s !== null)
+  const scores = collectRuleFiles(files)
+    .map(filePath => scoreRule(filePath))
+    .filter((s): s is RuleScore => s !== null)
 
   if (jsonMode) {
     console.log(JSON.stringify(scores, null, 2))

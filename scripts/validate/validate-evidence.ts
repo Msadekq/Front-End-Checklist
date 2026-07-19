@@ -8,11 +8,12 @@
  *   pnpm validate:evidence path/to/rule.mdx # validate specific files
  */
 
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import matter from 'gray-matter'
-import { RULES_DIR } from '../lib/rule-structure'
+import { isRuleFrontmatter } from '../lib/rule-frontmatter'
+import { collectRuleFiles } from '../lib/rule-structure'
 import {
   EVIDENCE_POLICY_PATH,
   type EvidencePolicy,
@@ -47,10 +48,6 @@ interface RuleEvidenceResult {
   issues: string[]
 }
 
-function isRuleFrontmatter(value: unknown): value is RuleFrontmatter {
-  return typeof value === 'object' && value !== null
-}
-
 function normalizeType(value: string | undefined): string {
   return value?.trim().toLowerCase() ?? ''
 }
@@ -75,28 +72,6 @@ function hasCompatibilityClaims(body: string): boolean {
   return /(browser support|supported in|compatibility|baseline|chrome|firefox|safari|edge)/i.test(
     body
   )
-}
-
-function collectRuleFiles(explicitFiles: string[]): string[] {
-  if (explicitFiles.length > 0) {
-    return explicitFiles.map(file => path.resolve(file))
-  }
-
-  const files: string[] = []
-  const categories = readdirSync(RULES_DIR, { withFileTypes: true })
-    .filter(entry => entry.isDirectory())
-    .map(entry => entry.name)
-
-  for (const category of categories) {
-    const categoryDir = path.join(RULES_DIR, category)
-    for (const file of readdirSync(categoryDir)) {
-      if (file.endsWith('.mdx')) {
-        files.push(path.join(categoryDir, file))
-      }
-    }
-  }
-
-  return files
 }
 
 /**
@@ -124,7 +99,7 @@ export function validateEvidenceRule(
     return null
   }
 
-  const fm = isRuleFrontmatter(parsed.data) ? parsed.data : {}
+  const fm = isRuleFrontmatter<RuleFrontmatter>(parsed.data) ? parsed.data : {}
   const body = parsed.content
   const category = filePath.replace(/\\/g, '/').split('/').at(-2) ?? 'unknown'
   const slug = fm.slug ?? path.basename(filePath, '.mdx')

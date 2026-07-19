@@ -10,9 +10,11 @@
  *   pnpm validate:sources path/to/rule.mdx  # check specific file
  */
 
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import matter from 'gray-matter'
+import { isRuleFrontmatter } from '../lib/rule-frontmatter'
+import { collectRuleFiles } from '../lib/rule-structure'
 import {
   classifyFetchError,
   classifyHttpResult,
@@ -23,7 +25,6 @@ import {
   type UrlClassification
 } from './source-validation-policy'
 
-const RULES_DIR = path.join(process.cwd(), 'packages/content/rules/en')
 const POLICY_CONFIG_PATH = path.join(process.cwd(), SOURCE_VALIDATION_POLICY_PATH)
 const CONCURRENCY = 5
 const TIMEOUT_MS = 15000
@@ -76,16 +77,6 @@ async function fetchWithTimeout(url: string, method: ValidationMethod): Promise<
   } finally {
     clearTimeout(timer)
   }
-}
-
-/**
- * Check whether parsed frontmatter can be treated as a rule-frontmatter object.
- *
- * @param value - Parsed frontmatter payload.
- * @returns True when the value is a plain object.
- */
-function isRuleFrontmatter(value: unknown): value is RuleFrontmatter {
-  return typeof value === 'object' && value !== null
 }
 
 async function checkUrl(
@@ -164,7 +155,7 @@ async function validateRule(
     return null
   }
 
-  const fm = isRuleFrontmatter(parsed.data) ? parsed.data : {}
+  const fm = isRuleFrontmatter<RuleFrontmatter>(parsed.data) ? parsed.data : {}
   const slug = fm.slug ?? path.basename(filePath, '.mdx')
   const title = fm.title ?? slug
 
@@ -207,21 +198,7 @@ async function main() {
   const files = args.filter(a => a.endsWith('.mdx'))
   const policyConfig = mergePolicies(loadPolicyFile(POLICY_CONFIG_PATH), parsePolicyArgs(args))
 
-  const toCheck: string[] = []
-
-  if (files.length > 0) {
-    toCheck.push(...files.map(f => path.resolve(f)))
-  } else {
-    const categories = readdirSync(RULES_DIR, { withFileTypes: true })
-      .filter(d => d.isDirectory())
-      .map(d => d.name)
-    for (const cat of categories) {
-      const catDir = path.join(RULES_DIR, cat)
-      for (const file of readdirSync(catDir).filter(f => f.endsWith('.mdx'))) {
-        toCheck.push(path.join(catDir, file))
-      }
-    }
-  }
+  const toCheck = collectRuleFiles(files)
 
   console.log(`\nValidating sources for ${toCheck.length} rules…\n`)
 

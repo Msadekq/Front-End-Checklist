@@ -10,7 +10,8 @@
 
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import matter from 'gray-matter'
+import { getFlagValue } from '../lib/cli-args'
+import { isRuleFrontmatter, parseRuleFile } from '../lib/rule-frontmatter'
 import {
   analyzeRuleInlineLinks,
   buildExternalLinkCandidates,
@@ -18,6 +19,7 @@ import {
   type CandidateLink,
   type InlineLinkAnalysis
 } from '../lib/rule-inline-links'
+import { buildInternalTargets, buildRuleIndex } from '../lib/rule-related-links'
 import { collectRuleFiles, readRuleFile } from '../lib/rule-structure'
 import { EVIDENCE_POLICY_PATH, loadEvidencePolicy } from '../validate/evidence-policy'
 import { INLINE_LINK_POLICY_PATH, loadInlineLinkPolicy } from '../validate/inline-link-policy'
@@ -29,12 +31,6 @@ interface RuleFrontmatter {
   resources?: Array<{ name?: string; title?: string; url?: string; type?: string }>
   sources?: Array<{ title?: string; url?: string; authority?: string }>
   tools?: Array<string | { name?: string; url?: string | null }>
-}
-
-interface RuleIndexEntry {
-  title: string
-  category: string
-  slug: string
 }
 
 interface RuleLinkReport {
@@ -53,69 +49,6 @@ interface RuleLinkReport {
   candidateInternalLinks: CandidateLink[]
 }
 
-function isRuleFrontmatter(value: unknown): value is RuleFrontmatter {
-  return typeof value === 'object' && value !== null
-}
-
-function getFlagValue(args: string[], flag: string): string | undefined {
-  const inline = args.find(arg => arg.startsWith(`${flag}=`))
-  if (inline) {
-    return inline.slice(flag.length + 1)
-  }
-
-  const index = args.indexOf(flag)
-  if (index !== -1 && args[index + 1] && !args[index + 1].startsWith('--')) {
-    return args[index + 1]
-  }
-
-  return undefined
-}
-
-function buildRuleIndex(files: string[]): Map<string, RuleIndexEntry[]> {
-  const bySlug = new Map<string, RuleIndexEntry[]>()
-
-  for (const filePath of files) {
-    const parsed = matter.read(filePath)
-    const slug = String(parsed.data.slug ?? path.basename(filePath, '.mdx'))
-    const title = String(parsed.data.title ?? slug)
-    const category =
-      path
-        .relative(path.join(process.cwd(), 'packages/content/rules/en'), filePath)
-        .split(path.sep)[0] ?? 'general'
-
-    const entries = bySlug.get(slug) ?? []
-    entries.push({ title, category, slug })
-    bySlug.set(slug, entries)
-  }
-
-  return bySlug
-}
-
-function buildInternalTargets(
-  filePath: string,
-  frontmatter: RuleFrontmatter,
-  ruleIndex: Map<string, RuleIndexEntry[]>
-): Array<{ title?: string; href?: string }> {
-  const category =
-    path
-      .relative(path.join(process.cwd(), 'packages/content/rules/en'), filePath)
-      .split(path.sep)[0] ?? 'general'
-
-  return (frontmatter.relatedRules ?? []).flatMap(rule => {
-    if (!rule.slug) {
-      return []
-    }
-
-    const matches = ruleIndex.get(rule.slug) ?? []
-    const match = matches.find(entry => entry.category === category) ?? matches[0]
-    if (!match) {
-      return []
-    }
-
-    return [{ title: match.title, href: `/en/rules/${match.category}/${match.slug}` }]
-  })
-}
-
 function buildReportResults(files: string[]): RuleLinkReport[] {
   const evidencePolicy = loadEvidencePolicy(path.join(process.cwd(), EVIDENCE_POLICY_PATH))
   const inlineLinkPolicy = loadInlineLinkPolicy(path.join(process.cwd(), INLINE_LINK_POLICY_PATH))
@@ -123,8 +56,8 @@ function buildReportResults(files: string[]): RuleLinkReport[] {
 
   return files.map(filePath => {
     const { body } = readRuleFile(filePath)
-    const parsed = matter.read(filePath)
-    const frontmatter = isRuleFrontmatter(parsed.data) ? parsed.data : {}
+    const parsed = parseRuleFile(filePath)
+    const frontmatter = isRuleFrontmatter<RuleFrontmatter>(parsed.data) ? parsed.data : {}
     const relativePath = path.relative(process.cwd(), filePath).replace(/\\/g, '/')
     const category = relativePath.split('/').at(-2) ?? 'unknown'
     const slug = frontmatter.slug ?? path.basename(filePath, '.mdx')

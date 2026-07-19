@@ -9,8 +9,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import matter from 'gray-matter'
+import {
+  deriveRuleCategory,
+  deriveRuleSlug,
+  isRuleFrontmatter,
+  parseRuleFile
+} from '../lib/rule-frontmatter'
+import { collectRuleFiles } from '../lib/rule-structure'
 
-const RULES_DIR = path.join(process.cwd(), 'packages/content/rules/en')
 const TARGET_RELATED_RULES = 4
 
 type RuleFrontmatter = {
@@ -78,37 +84,24 @@ function tokenize(value: string): Set<string> {
 }
 
 function loadRules(): RuleDoc[] {
-  const docs: RuleDoc[] = []
+  return collectRuleFiles().map(filePath => {
+    const { data, content } = parseRuleFile(filePath)
+    const frontmatter: RuleFrontmatter = isRuleFrontmatter<RuleFrontmatter>(data) ? data : {}
+    const slug = deriveRuleSlug(filePath, frontmatter.slug)
+    const title = frontmatter.title ?? slug
+    const description = frontmatter.description ?? ''
+    const tldr = Array.isArray(frontmatter.tldr) ? frontmatter.tldr.join(' ') : ''
 
-  for (const category of fs.readdirSync(RULES_DIR)) {
-    const categoryDir = path.join(RULES_DIR, category)
-    if (!fs.statSync(categoryDir).isDirectory()) continue
-
-    for (const file of fs.readdirSync(categoryDir)) {
-      if (!file.endsWith('.mdx')) continue
-
-      const filePath = path.join(categoryDir, file)
-      const raw = fs.readFileSync(filePath, 'utf8')
-      const parsed = matter(raw)
-      const data = parsed.data as RuleFrontmatter
-      const slug = data.slug ?? path.basename(file, '.mdx')
-      const title = data.title ?? slug
-      const description = data.description ?? ''
-      const tldr = Array.isArray(data.tldr) ? data.tldr.join(' ') : ''
-
-      docs.push({
-        filePath,
-        category,
-        slug,
-        subcategory: data.subcategory,
-        data,
-        content: parsed.content,
-        tokens: tokenize(`${title} ${description} ${tldr}`)
-      })
+    return {
+      filePath,
+      category: deriveRuleCategory(filePath),
+      slug,
+      subcategory: frontmatter.subcategory,
+      data: frontmatter,
+      content,
+      tokens: tokenize(`${title} ${description} ${tldr}`)
     }
-  }
-
-  return docs
+  })
 }
 
 function pickRelatedRules(rule: RuleDoc, docs: RuleDoc[]): Array<{ slug: string; reason: string }> {

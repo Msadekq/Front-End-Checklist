@@ -17,8 +17,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import matter from 'gray-matter'
+import { parseRuleFile } from '../lib/rule-frontmatter'
+import { RULES_DIR } from '../lib/rule-structure'
 
-const RULES_DIR = path.join(process.cwd(), 'packages/content/rules/en')
 const OUTPUT_DIR = path.join(process.cwd(), 'skills')
 const SITE_URL = 'https://frontendchecklist.io'
 
@@ -189,9 +190,8 @@ function loadRuleHighlight(category: string, slug: string): RuleHighlight | null
   const filePath = path.join(RULES_DIR, category, `${slug}.mdx`)
   if (!existsSync(filePath)) return null
 
-  const raw = readFileSync(filePath, 'utf-8').replace(/\0/g, '')
   try {
-    const { data } = matter(raw)
+    const { data } = parseRuleFile(filePath)
     const fm = data as RuleFrontmatter
     return {
       title: fm.title,
@@ -295,10 +295,8 @@ function collectGlobalRuleStats(): GlobalRuleStat[] {
     let high = 0
 
     for (const file of files) {
-      const raw = readFileSync(path.join(categoryDir, file), 'utf-8').replace(/\0/g, '')
-
       try {
-        const { data } = matter(raw)
+        const { data } = parseRuleFile(path.join(categoryDir, file))
         const fm = data as RuleFrontmatter
         if (fm.priority === 'critical') critical++
         if (fm.priority === 'high') high++

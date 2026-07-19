@@ -5,19 +5,24 @@
  *   pnpm generate:readme
  */
 
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import matter from 'gray-matter'
 import { absoluteRuleUrl, absoluteUrl, routeRulesCategory } from '../../packages/config/src/routes'
 import {
   type FrontendChecklistCategory,
   type FrontendChecklistPriority,
   RULE_CATEGORIES
 } from '../../packages/rules/src/types'
+import {
+  deriveRuleCategory,
+  deriveRuleSlug,
+  isRuleFrontmatter,
+  parseRuleFile
+} from '../lib/rule-frontmatter'
+import { collectRuleFiles } from '../lib/rule-structure'
 
 const README_PATH = path.join(process.cwd(), 'README.md')
-const RULES_DIR = path.join(process.cwd(), 'packages/content/rules/en')
 const FULL_CATALOG_PATH = path.join(process.cwd(), 'docs/generated/rules-catalog.md')
 const START_MARKER = '<!-- rules-catalog:start -->'
 const END_MARKER = '<!-- rules-catalog:end -->'
@@ -221,36 +226,23 @@ function resolveRuleCategory(
  * @returns Sorted rule entries for README generation.
  */
 export function loadRuleEntries(): RuleEntry[] {
-  const entries: RuleEntry[] = []
+  const entries: RuleEntry[] = collectRuleFiles().map(filePath => {
+    const { data } = parseRuleFile(filePath)
+    const frontmatter: RuleFrontmatter = isRuleFrontmatter<RuleFrontmatter>(data) ? data : {}
+    const slug = deriveRuleSlug(filePath)
+    const title = compactText(frontmatter.title || slug)
+    const description = compactText(frontmatter.description || 'No description available.')
+    const category = resolveRuleCategory(deriveRuleCategory(filePath), frontmatter.categories)
+    const priority = resolveRulePriority(frontmatter.priority)
 
-  for (const fileCategory of readdirSync(RULES_DIR)) {
-    const categoryDir = path.join(RULES_DIR, fileCategory)
-    if (!statSync(categoryDir).isDirectory()) {
-      continue
+    return {
+      category,
+      title,
+      description,
+      priority,
+      slug
     }
-
-    const files = readdirSync(categoryDir).filter(file => file.endsWith('.mdx'))
-
-    for (const file of files) {
-      const filePath = path.join(categoryDir, file)
-      const raw = readFileSync(filePath, 'utf-8').replace(/\0/g, '')
-      const { data } = matter(raw)
-      const frontmatter = data as RuleFrontmatter
-      const slug = path.basename(file, '.mdx')
-      const title = compactText(frontmatter.title || slug)
-      const description = compactText(frontmatter.description || 'No description available.')
-      const category = resolveRuleCategory(fileCategory, frontmatter.categories)
-      const priority = resolveRulePriority(frontmatter.priority)
-
-      entries.push({
-        category,
-        title,
-        description,
-        priority,
-        slug
-      })
-    }
-  }
+  })
 
   return entries.sort((a, b) => {
     const categoryDelta = RULE_CATEGORIES.indexOf(a.category) - RULE_CATEGORIES.indexOf(b.category)
